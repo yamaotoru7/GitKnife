@@ -26,7 +26,20 @@ public sealed class GitResult
 {
     public required int ExitCode { get; init; }
     public required string StandardOutput { get; init; }
-    public required string StandardError { get; init; }
+
+    /// <summary>
+    /// 標準エラーから GIT_TRACE / GIT_TRACE_PERFORMANCE の行（"23:57:21.453434 git.c:506   trace: ..."）を除いたもの。
+    /// Verbose Git output のときも、エラーのダイアログや一言には git の本来のメッセージだけを出す。
+    /// </summary>
+    public required string StandardError
+    {
+        get => _standardError;
+        init { RawStandardError = value; _standardError = WithoutTraceLines(value); }
+    }
+    private readonly string _standardError = "";
+
+    /// <summary>標準エラーそのまま（trace の行を含む。Activity Manager の出力に使う）。</summary>
+    public string RawStandardError { get; private init; } = "";
     public byte[]? BinaryStandardOutput { get; init; }
     public required TimeSpan Elapsed { get; init; }
     public required string CommandLine { get; init; }
@@ -38,6 +51,17 @@ public sealed class GitResult
         if (!Succeeded) throw new GitException(this);
         return this;
     }
+
+    /// <summary>GIT_TRACE / GIT_TRACE_PERFORMANCE の行を除く。</summary>
+    public static string WithoutTraceLines(string text)
+    {
+        if (!text.Contains(" trace", StringComparison.Ordinal) && !text.Contains(" performance:", StringComparison.Ordinal)) return text;
+        var lines = text.Replace("\r\n", "\n").Split('\n').Where(l => !TraceLine.IsMatch(l));
+        return string.Join('\n', lines);
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex TraceLine =
+        new(@"^\d{2}:\d{2}:\d{2}\.\d+ +\S+:\d+ +(trace|performance)[: ]", System.Text.RegularExpressions.RegexOptions.Compiled);
 }
 
 public sealed class GitException(GitResult result) : Exception(BuildMessage(result))

@@ -84,7 +84,7 @@ public sealed partial class ActivityJob : ObservableObject
         if (_output.Length > 0) _output.Append('\n');
         // コマンドの行のあとに空行
         _output.Append("$ ").Append(DisplayCommand(result.CommandLine)).Append('\n').Append('\n');
-        foreach (var part in new[] { result.StandardError, result.StandardOutput })
+        foreach (var part in new[] { result.RawStandardError, result.StandardOutput })
         {
             var text = part.Replace("\r\n", "\n").TrimEnd('\n');
             if (text.Length > 0) _output.Append(text).Append('\n');

@@ -26,6 +26,9 @@ public partial class App : Application
     private static System.Threading.Mutex? _instanceMutex;
     /// <summary>1 つ目の起動か（2 つ目は設定を読まないので、終わるときに書かない）。</summary>
     private static bool _isPrimary;
+    /// <summary>未処理の例外のダイアログを出している最中か・出した文（同じ例外が続いてもダイアログは 1 枚）。</summary>
+    private static bool _showingError;
+    private static readonly HashSet<string> _shownErrors = [];
     private static string PipeName => $"{ProductInfo.Name}-{Environment.UserName}-open";
 
     protected override async void OnStartup(StartupEventArgs e)
@@ -56,8 +59,14 @@ public partial class App : Application
                 return;
             }
             Log.Error("Unhandled exception: " + ex.Exception);
-            MessageBox.Show(ex.Exception.Message, ProductInfo.Name, MessageBoxButton.OK, MessageBoxImage.Error);
             ex.Handled = true;
+            // 描画（Measure）の中の例外は、ダイアログを出している間の再描画でも起き続ける。ダイアログを重ねると
+            // 何十枚も出て落ちるので、出している間は出さず、同じ内容は 1 回だけ出す
+            var message = (ex.Exception is System.Windows.Markup.XamlParseException { InnerException: { } inner } ? inner : ex.Exception).Message;
+            if (_showingError || !_shownErrors.Add(message)) return;
+            _showingError = true;
+            try { MessageBox.Show(message, ProductInfo.Name, MessageBoxButton.OK, MessageBoxImage.Error); }
+            finally { _showingError = false; }
         };
         AppDomain.CurrentDomain.UnhandledException += (_, ex) => Log.Error("Unhandled exception (domain): " + ex.ExceptionObject);
         TaskScheduler.UnobservedTaskException += (_, ex) => { Log.Error("Unobserved task exception: " + ex.Exception); ex.SetObserved(); };

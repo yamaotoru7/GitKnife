@@ -127,6 +127,9 @@
 
 
     <!-- 競合の案内のカード（ブランチ名、"modified"、そのファイルを変えたコミット） -->
+    <!-- 日付の変換はこの辞書に置く：merged dictionary の中のテンプレートの StaticResource は App.xaml 直下のキーを見つけられない
+         （競合で止まった画面を描くたびに例外になった） -->
+    <local:DateTextConverter x:Key="Gk.DateText"/>
     <DataTemplate x:Key="Gk.ConflictCommitRow">
         <Grid Margin="0,3">
             <Grid.ColumnDefinitions>
