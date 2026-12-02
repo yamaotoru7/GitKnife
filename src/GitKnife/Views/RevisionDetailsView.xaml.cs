@@ -166,6 +166,9 @@ public partial class RevisionDetailsView : UserControl
         OpenChangesFilter();
     }
 
+    // ヘッダーの空き部分のクリックでも欄を開く（開いているときは何もしない）
+    private void ChangesHeader_Click(object sender, RoutedEventArgs e) { if (ChangesFilterPanel.Visibility != Visibility.Visible) OpenChangesFilter(); }
+
     private void OpenChangesFilter()
     {
         ChangesFilterPanel.Visibility = Visibility.Visible;
@@ -234,6 +237,8 @@ public partial class RevisionDetailsView : UserControl
         if (_details.IsTreeFilterOpen) { _details.IsTreeFilterOpen = false; return; }
         OpenTreeFilter();
     }
+
+    private void TreeHeader_Click(object sender, RoutedEventArgs e) { if (_details is { IsTreeFilterOpen: false }) OpenTreeFilter(); }
 
     private void OpenTreeFilter()
     {

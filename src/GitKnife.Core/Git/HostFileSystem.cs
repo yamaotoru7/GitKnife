@@ -5,7 +5,7 @@ namespace GitKnife.Core.Git;
 
 /// <summary>
 /// リポジトリの中のファイルの読み書き。System.IO.File と同じ形で、パスが SSH のリポジトリ（\\gitknife-ssh\…）なら
-/// 接続先のシェル（test、cat、mv、rm、find）で、それ以外（ローカル、WSL の UNC）はそのまま System.IO で行う。
+/// 接続先のシェル（test、cat、mv、rm、find）で、それ以外（ローカル、WSL）は接続先に応じて行う。
 /// リポジトリのパスを受けるコードは File の代わりにこちらを使う。
 /// 推定：1 回の操作で ssh を 1 回張る（1 回 0.3 秒ほど）。多い所は git で取るか、まとめて読むようにする。
 /// </summary>
@@ -112,8 +112,11 @@ public static class HostFile
 public static class HostDirectory
 {
     private static SshGitHost? Ssh(string path) => SshPath.IsSshPath(path) ? GitHost.FromPath(path) as SshGitHost : null;
+    private static WslGitHost? Wsl(string path) => GitHost.FromPath(path) as WslGitHost;
 
-    public static bool Exists(string path) => Ssh(path) is { } h ? h.Shell($"test -d {h.Q(path)}").ExitCode == 0 : Directory.Exists(path);
+    public static bool Exists(string path) => Ssh(path) is { } ssh ? ssh.Shell($"test -d {ssh.Q(path)}").ExitCode == 0
+        : Wsl(path) is { } wsl ? wsl.RunShell(path, $"test -d {SshGitHost.Quote(wsl.ToHostPath(path))}").ExitCode == 0
+        : Directory.Exists(path);
 
     /// <summary>
     /// いくつものフォルダがあるか（SSH は接続先ごとに 1 回の往復でまとめて確かめる）。接続できない接続先のフォルダは無いことにする。
@@ -126,7 +129,10 @@ public static class HostDirectory
             var items = group.ToList();
             if (group.Key is not { } h)
             {
-                foreach (var p in items) result[p] = Directory.Exists(p);
+                foreach (var p in items)
+                    result[p] = Wsl(p) is { } wsl
+                        ? wsl.RunShell(p, $"test -d {SshGitHost.Quote(wsl.ToHostPath(p))}").ExitCode == 0
+                        : Directory.Exists(p);
                 continue;
             }
             var lines = Array.Empty<string>();
@@ -143,14 +149,16 @@ public static class HostDirectory
 
     public static void CreateDirectory(string path)
     {
-        if (Ssh(path) is not { } h) { Directory.CreateDirectory(path); return; }
-        h.Shell($"mkdir -p {h.Q(path)}").ThrowIfFailed(path);
+        if (Ssh(path) is { } ssh) { ssh.Shell($"mkdir -p {ssh.Q(path)}").ThrowIfFailed(path); return; }
+        if (Wsl(path) is { } wsl) { wsl.RunShell(path, $"mkdir -p {SshGitHost.Quote(wsl.ToHostPath(path))}").ThrowIfFailed(path); return; }
+        Directory.CreateDirectory(path);
     }
 
     public static void Delete(string path, bool recursive = false)
     {
-        if (Ssh(path) is not { } h) { Directory.Delete(path, recursive); return; }
-        h.Shell(recursive ? $"rm -rf {h.Q(path)}" : $"rmdir {h.Q(path)}").ThrowIfFailed(path);
+        if (Ssh(path) is { } ssh) { ssh.Shell(recursive ? $"rm -rf {ssh.Q(path)}" : $"rmdir {ssh.Q(path)}").ThrowIfFailed(path); return; }
+        if (Wsl(path) is { } wsl) { wsl.RunShell(path, $"{(recursive ? "rm -rf" : "rmdir")} {SshGitHost.Quote(wsl.ToHostPath(path))}").ThrowIfFailed(path); return; }
+        Directory.Delete(path, recursive);
     }
 
     /// <summary>直下のファイルとフォルダの名前（無ければ空）。いくつもの目印をまとめて確かめるとき用。</summary>
@@ -159,6 +167,11 @@ public static class HostDirectory
         if (Ssh(path) is { } h)
         {
             var r = h.Shell($"ls -A {h.Q(path)}");
+            return r.ExitCode == 0 ? r.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal) : new HashSet<string>();
+        }
+        if (Wsl(path) is { } wsl)
+        {
+            var r = wsl.RunShell(path, $"ls -A {SshGitHost.Quote(wsl.ToHostPath(path))}");
             return r.ExitCode == 0 ? r.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal) : new HashSet<string>();
         }
         try { return Directory.EnumerateFileSystemEntries(path).Select(p => Path.GetFileName(p)).ToHashSet(StringComparer.OrdinalIgnoreCase); }
@@ -172,10 +185,19 @@ public static class HostDirectory
     /// <summary>SSH なら find で 1 階層だけ（ローカルなら null）。</summary>
     private static IEnumerable<string>? Enumerate(string path, string pattern, string type)
     {
-        if (Ssh(path) is not { } h) return null;
-        var r = h.Shell($"find {h.Q(path)} -mindepth 1 -maxdepth 1 -type {type} -name {SshGitHost.Quote(pattern)}");
-        if (r.ExitCode != 0) throw new DirectoryNotFoundException(r.ErrorText);
-        return r.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(h.ToLocalPath).ToList();
+        if (Ssh(path) is { } ssh)
+        {
+            var r = ssh.Shell($"find {ssh.Q(path)} -mindepth 1 -maxdepth 1 -type {type} -name {SshGitHost.Quote(pattern)}");
+            if (r.ExitCode != 0) throw new DirectoryNotFoundException(r.ErrorText);
+            return r.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(ssh.ToLocalPath).ToList();
+        }
+        if (Wsl(path) is { } wsl)
+        {
+            var r = wsl.RunShell(path, $"find {SshGitHost.Quote(wsl.ToHostPath(path))} -mindepth 1 -maxdepth 1 -type {type} -name {SshGitHost.Quote(pattern)}");
+            if (r.ExitCode != 0) throw new DirectoryNotFoundException(r.ErrorText);
+            return r.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(wsl.ToBrowseHostPath).ToList();
+        }
+        return null;
     }
 }
 

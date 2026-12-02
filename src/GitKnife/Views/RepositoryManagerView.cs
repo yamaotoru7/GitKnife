@@ -237,7 +237,12 @@ internal sealed class RepositoryManagerView : UserControl
         toggle.SetResourceReference(StyleProperty, "Gk.FlatButton");
         AutomationProperties.SetAutomationId(toggle, "ExpandCollapseToggleButton");
         toggle.Content = new IconImage { Geometry = (Geometry)FindResource(IsCollapsed(row.Key) ? "Icon.ChevronRight" : "Icon.ChevronDown"), Width = 12, Height = 12 };
-        toggle.Click += (_, _) => { Toggle(row.Key); Fill(); };
+        toggle.Click += (_, _) =>
+        {
+            Toggle(row.Key);
+            Fill();
+            TreeKeys.SelectAfterToggle(_tree, () => _tree.Items.OfType<ListViewItem>().FirstOrDefault(i => (i.Tag as Row)?.Key == row.Key));
+        };
         panel.Children.Add(toggle);
         if (!row.IsSection)
         {

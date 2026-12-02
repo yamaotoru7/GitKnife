@@ -106,7 +106,7 @@ internal sealed class HistoryWindow : ToolWindow
         _list.AddHandler(Button.ClickEvent, new RoutedEventHandler((_, e) =>
         {
             if (e.OriginalSource is Button { DataContext: HistoryItem item }) RevisionWindow.OpenCommit(_repo, item.Entry.Sha, item.Entry.Author, item.Entry.Email, item.Entry.Date, item.Entry.Subject);
-            else if (e.OriginalSource is Button { Tag: "expander", DataContext: HistoryCommitRow row }) { row.IsExpanded = !row.IsExpanded; Refill(row); }
+            else if (e.OriginalSource is Button { Tag: "expander", DataContext: HistoryCommitRow row }) { row.IsExpanded = !row.IsExpanded; Refill(row); TreeKeys.SelectAfterToggle(_list, () => row); }
             else if (e.OriginalSource is Button { DataContext: HistoryCommitRow c }) RevisionWindow.OpenCommit(_repo, c.Commit.Sha, c.Author, c.Email, c.Commit.Date, c.Subject);
         }));
         // 行のダブルクリック：メインの窓の一覧でそのコミットを選び、この窓を閉じる（ボタンの上のダブルクリックは除く）

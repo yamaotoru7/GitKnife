@@ -262,6 +262,7 @@
                         </Grid.RowDefinitions>
                         <Border Background="{DynamicResource Gk.Header.Background}">
                             <Grid>
+                                <Button Background="Transparent" BorderThickness="0" Click="ChangesHeader_Click" ToolTip="Filter"/>
                                 <Button Style="{StaticResource Gk.HeaderIconButton}" HorizontalAlignment="Left" ToolTip="Filter" Click="ChangesSearch_Click">
                                     <Path Style="{StaticResource Gk.SmallIcon}" Data="{StaticResource Icon.Search}"/>
                                 </Button>
@@ -318,6 +319,7 @@
                 </Grid.RowDefinitions>
                 <Border Background="{DynamicResource Gk.Header.Background}">
                     <Grid>
+                        <Button Background="Transparent" BorderThickness="0" Click="TreeHeader_Click" ToolTip="Filter"/>
                         <Button AutomationProperties.AutomationId="FileTreeFilterButton" Style="{StaticResource Gk.HeaderIconButton}" HorizontalAlignment="Left" ToolTip="Filter (Ctrl+F)" Click="TreeSearch_Click">
                             <Path Style="{StaticResource Gk.SmallIcon}" Data="{StaticResource Icon.Search}"/>
                         </Button>

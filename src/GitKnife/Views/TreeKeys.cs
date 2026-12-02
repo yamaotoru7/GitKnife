@@ -24,18 +24,44 @@ internal static class TreeKeys
             if (list.SelectedItems.Count != 1 || list.SelectedItem is not { } item || describe(item) is not { } node) return;
             e.Handled = true;
             if (Move(list, item, node, e.Key == Key.Right, describe, toggle) is not { } target) return;
-            list.SelectedItem = target;
-            list.ScrollIntoView(target);
-            list.UpdateLayout();
-            (list.ItemContainerGenerator.ContainerFromItem(target) as ListBoxItem)?.Focus();
+            Select(list, target);
         };
     }
 
+    /// <summary>行を選んでフォーカスを置く（続けて矢印キーで、その行から動ける）。</summary>
+    public static void Select(ListBox list, object target)
+    {
+        list.SelectedItem = target;
+        list.ScrollIntoView(target);
+        list.UpdateLayout();
+        (list.ItemContainerGenerator.ContainerFromItem(target) as ListBoxItem)?.Focus();
+    }
+
+    /// <summary>
+    /// 行頭の V / > のクリックで開閉した後、その行を選んでフォーカスを置く。
+    /// 開閉と並べ直しが済んだ後に行うので、<paramref name="find"/> は並べ直した後の行を返す。
+    /// </summary>
+    public static void SelectAfterToggle(ListBox list, Func<object?> find)
+        => list.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
+        {
+            if (find() is { } row && list.Items.Contains(row)) Select(list, row);
+        });
+
     /// <summary>ファイル一覧（FileListItem の行。ツリー表示のフォルダ）。</summary>
     public static void AttachFiles(ListBox list, Action<FileListItem> toggle)
-        => Attach(list,
+    {
+        Attach(list,
             row => row is FileListItem f ? new Node(f.IsFolder && f.Children.Count > 0, f.IsExpanded, f.Level) : null,
             row => { toggle((FileListItem)row); return row; });
+
+        // 行頭の V / > をクリックして開閉したら、その行を選んでフォーカスを置く（続けて矢印キーで、そこから動ける）。
+        // Click はコマンドの実行前に来るので、開閉と並べ直しが済んだ後に行う。
+        list.AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, new System.Windows.RoutedEventHandler((_, e) =>
+        {
+            if ((e.OriginalSource as System.Windows.FrameworkElement)?.DataContext is not FileListItem { IsFolder: true } folder) return;
+            SelectAfterToggle(list, () => folder);
+        }));
+    }
 
     /// <summary>動いた先の行（動かなければ null）。</summary>
     private static object? Move(ListBox list, object item, Node node, bool right, Func<object, Node?> describe, Func<object, object?> toggle)

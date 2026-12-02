@@ -98,6 +98,9 @@ public sealed partial record WslGitHost(string Distribution) : GitHost
     public override string ToLocalPath(string hostPath) =>
         !hostPath.StartsWith('/') ? hostPath : WslPath.ToDrivePath(hostPath) ?? WslPath.ToUnc(Distribution, hostPath);
 
+    /// <summary>フォルダー一覧に使う接続先のパス。WSL の絶対 Linux パスをそのまま返す。</summary>
+    public string ToBrowseHostPath(string hostPath) => ToHostPath(hostPath);
+
     public override string BrowsePath(string hostPath) => WslPath.ToUnc(Distribution, hostPath);
 
     public override string? HomeDirectory()
@@ -113,6 +116,23 @@ public sealed partial record WslGitHost(string Distribution) : GitHost
         var home = p.StandardOutput.ReadToEnd().Trim();
         p.WaitForExit();
         return p.ExitCode == 0 ? home : throw new IOException(err.Result.Trim());
+    }
+
+    /// <summary>接続先のシェルでコマンドを実行する（フォルダ列挙など）。</summary>
+    public ShellResult RunShell(string path, string command)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo(WslExe)
+        {
+            WorkingDirectory = Environment.SystemDirectory, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = Encoding.Unicode,
+        };
+        foreach (var a in new[] { "-d", Distribution, "--cd", ToHostPath(path), "--exec", "sh", "-lc", command }) psi.ArgumentList.Add(a);
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        var error = p.StandardError.ReadToEndAsync();
+        p.WaitForExit();
+        return new ShellResult(p.ExitCode, Encoding.UTF8.GetBytes(output.Result), error.Result.Trim());
     }
 
     /// <summary>この PC の WSL のディストリビューション（`wsl -l -q`。起動はしない）。git の無い docker-desktop は除く。WSL が無ければ空。</summary>

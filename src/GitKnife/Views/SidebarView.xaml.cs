@@ -38,7 +38,11 @@ public partial class SidebarView : UserControl
 
     private void Expander_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: SidebarItem item, IsEnabled: true }) Vm?.Sidebar.Toggle(item);
+        if (sender is FrameworkElement { DataContext: SidebarItem item, IsEnabled: true })
+        {
+            Vm?.Sidebar.Toggle(item);
+            TreeKeys.SelectAfterToggle(Tree, () => item);
+        }
         e.Handled = true;   // ToggleButton が自分で IsChecked を変えないように
     }
 
@@ -161,7 +165,12 @@ public partial class SidebarView : UserControl
 
     private void SearchExpander_Click(object sender, RoutedEventArgs e)
     {
-        if (Vm is not null && (sender as FrameworkElement)?.DataContext is SearchRow row) Vm.Search.Toggle(row);
+        if (Vm is not null && (sender as FrameworkElement)?.DataContext is SearchRow row)
+        {
+            Vm.Search.Toggle(row);
+            var sha = row.Sha;   // 行を作り直すので、同じコミットの新しい行を選ぶ
+            TreeKeys.SelectAfterToggle(SearchResults, () => Vm?.Search.Rows.FirstOrDefault(x => !x.IsFile && x.Sha == sha));
+        }
     }
 
     /// <summary>SearchDropdownButton：Commit Message / Author / Path / Diff Content、---、Search（見出し）、Repository / Current Branch。</summary>
