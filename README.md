@@ -1,5 +1,7 @@
 # GitKnife
 
+English | [日本語](README.ja.md)
+
 A Git client for Windows (C# / .NET 10 / WPF).
 
 - Commit graph, branches, tags, remotes, stashes, submodules and worktrees in one window
@@ -20,7 +22,7 @@ dotnet build                          # build everything
 dotnet test                           # run the tests
 dotnet run --project src/GitKnife     # start the app
 pwsh tools/git/fetch-portable-git.ps1           # bundled git → vendor/portable-git (without it, git on PATH is used)
-pwsh tools/installer/build-installer.ps1        # installer → .work/installer/ (needs Inno Setup 6)
+pwsh tools/installer/build-installer.ps1        # installer → .work/installer/ (needs Inno Setup 6 or 7)
 ```
 
 ## Layout
