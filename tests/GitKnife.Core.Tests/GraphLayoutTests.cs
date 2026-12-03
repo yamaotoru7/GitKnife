@@ -63,6 +63,45 @@ public class GraphLayoutTests(SandboxFixture sandbox)
     }
 
     [Fact]
+    public void MergeToAlreadyTrackedLaneKeepsPassThroughConnected()
+    {
+        // main 列（列 0）が base を待っている途中で、別ブランチのマージ（列 1）が base を 2 つ目の親に持つとき、
+        // 列 0 の通過線は上半分・下半分とも途切れずにつながる
+        var rows = GraphLayout.Compute([
+            C("c1", "base"),
+            C("m", "feat", "base"),
+            C("feat", "base"),
+            C("base")
+        ]);
+        var mergeRow = rows[1];
+        Assert.Equal(1, mergeRow.NodeLane);
+        Assert.Contains(mergeRow.Segments, s => s.TopHalf && s.From == 0 && s.To == 0);
+        Assert.Contains(mergeRow.Segments, s => !s.TopHalf && s.From == 0 && s.To == 0);
+        Assert.Contains(mergeRow.Segments, s => !s.TopHalf && s.From == 1 && s.To == 0);
+        Assert.Contains(mergeRow.Segments, s => !s.TopHalf && s.From == 1 && s.To == 1);
+    }
+
+    [Fact]
+    public void MergeOnLeftLaneToAlreadyTrackedRightLaneKeepsPassThroughConnected()
+    {
+        // 列 0 のマージが、すでに列 1 で待たれている親を取り込むときも、列 1 の通過線が途切れない
+        var rows = GraphLayout.Compute([
+            C("tip0", "m"),
+            C("tip1", "b"),
+            C("m", "p0", "b"),
+            C("p0", "root"),
+            C("b", "root"),
+            C("root")
+        ]);
+        var mergeRow = rows[2];
+        Assert.Equal(0, mergeRow.NodeLane);
+        Assert.Contains(mergeRow.Segments, s => s.TopHalf && s.From == 1 && s.To == 1);
+        Assert.Contains(mergeRow.Segments, s => !s.TopHalf && s.From == 1 && s.To == 1);
+        Assert.Contains(mergeRow.Segments, s => !s.TopHalf && s.From == 0 && s.To == 1);
+        Assert.Contains(mergeRow.Segments, s => !s.TopHalf && s.From == 0 && s.To == 0);
+    }
+
+    [Fact]
     public async Task SandboxGraphShape()
     {
         var reader = (await RepositoryReader.OpenAsync(sandbox.Git, sandbox.Basic))!;

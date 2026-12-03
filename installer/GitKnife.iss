@@ -4,7 +4,7 @@
 ; 設定（%LocalAppData%\GitKnife）はアンインストールでも消さない。
 
 #ifndef AppVersion
-  #define AppVersion "0.1.33"
+  #define AppVersion "0.1.34"
 #endif
 #ifndef PublishDir
   #define PublishDir "..\.work\publish"

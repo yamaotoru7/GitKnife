@@ -68,6 +68,8 @@ public static class GraphLayout
 
             // --- 親の割り当て ---
             lanes[node] = null;
+            var passThrough = new bool[lanes.Count];
+            for (var i = 0; i < lanes.Count; i++) passThrough[i] = lanes[i] is not null;
             var parentLanes = new List<int>();
             for (var p = 0; p < c.Parents.Count; p++)
             {
@@ -93,9 +95,9 @@ public static class GraphLayout
             }
 
             // --- 下半分：この行から出ていく線 ---
-            for (var i = 0; i < lanes.Count; i++)
+            for (var i = 0; i < passThrough.Length; i++)
             {
-                if (lanes[i] is null || parentLanes.Contains(i)) continue;
+                if (!passThrough[i]) continue;
                 segments.Add(new GraphSegment(i, map[i], laneColors[i], TopHalf: false));    // 通過（詰めるときは斜め）
             }
             foreach (var pl in parentLanes.Distinct())
