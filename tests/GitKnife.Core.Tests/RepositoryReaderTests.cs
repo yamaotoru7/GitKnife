@@ -116,6 +116,18 @@ public class RepositoryReaderTests(SandboxFixture sandbox)
         Assert.Equal(FileChange.Modified, status.Entries.Single(e => e.Path == "README.md").WorkTree);
         Assert.Equal(FileChange.Added, status.Entries.Single(e => e.Path == "docs/todo.md").Index);
         Assert.Equal(3, status.ChangeCount);   // "Local Changes (3)"
+        Assert.True(status.HasTrackedChanges);
+    }
+
+    [Fact]
+    public void UntrackedOnlyHasNoTrackedChanges()
+    {
+        // stash save は untracked を退避しないので、autostash の対象にしない
+        var untracked = new RepositoryStatus { Entries = RepositoryReader.ParsePorcelainV2("? new file.md\0") };
+        Assert.Equal(1, untracked.ChangeCount);
+        Assert.False(untracked.HasTrackedChanges);
+        var modified = new RepositoryStatus { Entries = RepositoryReader.ParsePorcelainV2("? new file.md\0" + "1 .M N... 100644 100644 100644 aaa aaa a.txt\0") };
+        Assert.True(modified.HasTrackedChanges);
     }
 
     [Fact]

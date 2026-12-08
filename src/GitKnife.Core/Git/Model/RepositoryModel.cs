@@ -149,6 +149,11 @@ public sealed class RepositoryStatus
     public IEnumerable<StatusEntry> Staged => Entries.Where(e => e.HasStagedChange);
     public IEnumerable<StatusEntry> Unstaged => Entries.Where(e => e.HasUnstagedChange);
     public int ChangeCount => Entries.Count(e => e.HasStagedChange || e.HasUnstagedChange);
+    /// <summary>
+    /// `git stash save`（-u なし）で退避される変更があるか。untracked だけなら stash は作られない
+    /// （"No local changes to save"）ので、autostash の save / pop をしない。
+    /// </summary>
+    public bool HasTrackedChanges => Entries.Any(e => e.HasStagedChange || e.IsConflicted || (e.HasUnstagedChange && !e.IsUntracked));
 }
 
 /// <summary>

@@ -99,10 +99,11 @@ public sealed partial class PullDialogViewModel : DialogViewModel
     /// <summary>
     /// 変更があれば自前の stash を作ってから action を行い、成功したら戻す。
     /// action が失敗したら stash は残す（変更を失わないため）。
+    /// untracked だけのときは stash save が stash を作らないので、save も pop もしない（pop が "is not a valid reference" で失敗する）。
     /// </summary>
     internal static async Task RunWithAutostashAsync(RepositoryViewModel repo, string operation, bool enabled, Func<Task> action, CancellationToken ct)
     {
-        var stash = enabled && repo.HasLocalChanges;
+        var stash = enabled && repo.Status?.HasTrackedChanges == true;
         if (stash) await repo.RunGitAsync(GitArgs.StashSave(GitArgs.AutostashMessage(operation, DateTime.Now)), ct: ct);
         await action();
         if (stash) await repo.RunGitAsync(GitArgs.StashPop(0), ct: ct);
