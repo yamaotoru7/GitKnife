@@ -106,6 +106,110 @@ public class UpdateTests : IDisposable
         Assert.Equal(["https://forge.example/api/v1/repos/owner/gitknife/releases/latest", "https://forge.example/api/v1/repos/owner/gitknife"], server.Requests);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GitCredentialsRenewOn401AndAreReusedForDownload(bool interactive)
+    {
+        var credentials = new FakeGitCredentials("stale", "fresh");
+        var server = new GitCredentialServer((uri, token) =>
+        {
+            if (uri.AbsolutePath.EndsWith(".exe")) return token == "Bearer fresh"
+                ? new(HttpStatusCode.OK) { Content = new ByteArrayContent([77, 90]) }
+                : new(HttpStatusCode.Unauthorized);
+            return token switch
+            {
+                null => new(HttpStatusCode.Forbidden),
+                "Bearer stale" => new(HttpStatusCode.Unauthorized),
+                _ => new(HttpStatusCode.OK) { Content = new StringContent("""
+                    {"tag_name":"v0.2.0","assets":[{"name":"GitKnife-0.2.0-setup.exe","size":2,
+                    "browser_download_url":"https://forge.example/owner/gitknife/releases/download/v0.2.0/GitKnife-0.2.0-setup.exe"}]}
+                    """, Encoding.UTF8, "application/json") },
+            };
+        });
+        using var client = new UpdateClient("https://forge.example/", "owner/gitknife", "old-client-id", "", new MemoryStore(), server,
+            ServerKind.Forgejo, credentials, interactive);
+        var latest = Assert.IsType<ReleaseInfo>(await client.GetLatestReleaseAsync(openBrowser: null));
+        var file = await client.DownloadAsync(latest, Assert.IsType<ReleaseAsset>(latest.Installer), _dir, progress: null);
+
+        Assert.Equal("v0.2.0", latest.TagName);
+        Assert.Equal(new byte[] { 77, 90 }, await File.ReadAllBytesAsync(file));
+        Assert.Equal([null, "Bearer stale", "Bearer fresh", "Bearer fresh"], server.Authorizations);
+        Assert.Equal([interactive, interactive], credentials.Interactions);
+        Assert.Equal(1, credentials.Rejections);
+        Assert.Equal(1, credentials.Approvals);
+    }
+
+    [Fact]
+    public async Task GitCredentialIsNotSentToExternalAssetHost()
+    {
+        var credentials = new FakeGitCredentials("token");
+        var server = new GitCredentialServer((uri, token) => uri.Host == "downloads.example"
+            ? new(HttpStatusCode.OK) { Content = new ByteArrayContent([77, 90]) }
+            : token is null ? new(HttpStatusCode.Forbidden)
+            : new(HttpStatusCode.OK) { Content = new StringContent("""
+                {"tag_name":"v0.2.0","assets":[{"name":"GitKnife-0.2.0-setup.exe","size":2,
+                "browser_download_url":"https://downloads.example/GitKnife-0.2.0-setup.exe"}]}
+                """, Encoding.UTF8, "application/json") });
+        using var client = new UpdateClient("https://forge.example/", "owner/gitknife", "", "", new MemoryStore(), server,
+            ServerKind.Forgejo, credentials);
+        var latest = Assert.IsType<ReleaseInfo>(await client.GetLatestReleaseAsync(openBrowser: null));
+        await client.DownloadAsync(latest, Assert.IsType<ReleaseAsset>(latest.Installer), _dir, progress: null);
+
+        Assert.Equal([null, "Bearer token", null], server.Authorizations);
+        Assert.Equal([false], credentials.Interactions);
+    }
+
+    [Fact]
+    public async Task GitCredentialsCanFindReleasesForAHiddenRepository()
+    {
+        var credentials = new FakeGitCredentials("token");
+        var server = new GitCredentialServer((_, token) => token is null ? new(HttpStatusCode.NotFound) :
+            new(HttpStatusCode.OK) { Content = new StringContent("""{"tag_name":"v0.2.0"}""", Encoding.UTF8, "application/json") });
+        using var client = new UpdateClient("https://forge.example/", "owner/gitknife", "", "", new MemoryStore(), server,
+            ServerKind.Forgejo, credentials);
+
+        Assert.Equal("v0.2.0", (await client.GetLatestReleaseAsync(openBrowser: null))?.TagName);
+        Assert.Equal([null, null, "Bearer token", "Bearer token"], server.Authorizations);
+    }
+
+    private sealed class GitCredentialServer(Func<Uri, string?, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        public List<string?> Authorizations { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var authorization = request.Headers.Authorization?.ToString();
+            Authorizations.Add(authorization);
+            return Task.FromResult(respond(request.RequestUri!, authorization));
+        }
+    }
+
+    private sealed class FakeGitCredentials(params string[] tokens) : IUpdateGitCredentials
+    {
+        public List<bool> Interactions { get; } = [];
+        public int Rejections { get; private set; }
+        public int Approvals { get; private set; }
+
+        public Task<string?> GetTokenAsync(bool interactive, CancellationToken ct)
+        {
+            Interactions.Add(interactive);
+            return Task.FromResult<string?>(tokens[Interactions.Count - 1]);
+        }
+
+        public Task RejectAsync(CancellationToken ct)
+        {
+            Rejections++;
+            return Task.CompletedTask;
+        }
+
+        public Task ApproveAsync(CancellationToken ct)
+        {
+            Approvals++;
+            return Task.CompletedTask;
+        }
+    }
+
     /// <summary>
     /// GitLab：最新はリリースの一覧（新しい順）の先頭で、予定のリリースは除く。本文は description、添付は assets.links。
     /// プロジェクトはグループを含むパスを 1 つにエスケープして指し、API はサーバーの根にある。

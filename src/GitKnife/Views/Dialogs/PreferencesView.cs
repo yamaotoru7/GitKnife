@@ -345,7 +345,7 @@ internal sealed class PreferencesView : UserControl
         p.Row("Repository:", sourceRow, labelWidth: lw);
         p.Row(null, Note("Updates come from this repository. Bug reports go there too."), labelWidth: lw);
         var signOut = PageButton("SignOutOfUpdateServerButton", "Sign Out", _vm.SignOutOfUpdateServer);
-        var signRow = Horizontal(signOut, Note("Signed in to the update server."));
+        var signRow = Horizontal(signOut, Note("Signed in with a separate update account credential."));
         ((FrameworkElement)signRow.Children[1]).VerticalAlignment = VerticalAlignment.Center;
         ((FrameworkElement)signRow.Children[1]).Margin = new Thickness(10, 0, 0, 0);
         signRow.SetBinding(VisibilityProperty, new Binding(nameof(PreferencesViewModel.IsSignedInToUpdateServer)) { Converter = BoolToVisibility.Instance });

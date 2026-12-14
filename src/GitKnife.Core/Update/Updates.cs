@@ -95,12 +95,16 @@ public sealed class UpdateClient : IDisposable
     private readonly string _repoApi;
     private readonly ForgejoOAuth? _oauth;
     private readonly ITokenStore _store;
+    private readonly IUpdateGitCredentials? _gitCredentials;
+    private readonly bool _interactiveGitCredentials;
+    private string? _gitToken;
     /// <summary>サインインせずに読む Forgejo か GitLab（サインインを求められたら Client ID が要ると知らせる）。</summary>
     private readonly bool _anonymousForgejo;
     private readonly bool _gitLab;
 
     /// <param name="kind">サーバーの種類（<see cref="ServerProbe"/>）。Unknown ならホスト名で推測する。</param>
-    public UpdateClient(string serverUrl, string repository, string clientId, string scope, ITokenStore store, HttpMessageHandler? handler = null, ServerKind kind = ServerKind.Unknown)
+    public UpdateClient(string serverUrl, string repository, string clientId, string scope, ITokenStore store, HttpMessageHandler? handler = null,
+        ServerKind kind = ServerKind.Unknown, IUpdateGitCredentials? gitCredentials = null, bool interactiveGitCredentials = false)
     {
         var parts = repository.Trim().Trim('/').Split('/');
         if (parts.Length != 2 || parts.Any(p => p.Length == 0)) throw new ArgumentException($"Repository must be 'owner/repo': '{repository}'");
@@ -130,7 +134,12 @@ public sealed class UpdateClient : IDisposable
         else
         {
             _repoApi = $"{serverUrl.Trim().TrimEnd('/')}/api/v1/repos/{repo}";
-            if (!string.IsNullOrWhiteSpace(clientId)) _oauth = new ForgejoOAuth(_http, serverUrl, clientId.Trim(), scope);
+            if (gitCredentials is not null && new Uri(_repoApi).Scheme == Uri.UriSchemeHttps)
+            {
+                _gitCredentials = gitCredentials;
+                _interactiveGitCredentials = interactiveGitCredentials;
+            }
+            else if (!string.IsNullOrWhiteSpace(clientId)) _oauth = new ForgejoOAuth(_http, serverUrl, clientId.Trim(), scope);
             else _anonymousForgejo = true;
         }
         _store = store;
@@ -145,6 +154,18 @@ public sealed class UpdateClient : IDisposable
         using var r = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Get, url), openBrowser, ct).ConfigureAwait(false);
         if (r.StatusCode == HttpStatusCode.NotFound)
         {
+            if (_gitCredentials is not null)
+            {
+                var wasAnonymous = _gitToken is null;
+                using var repo = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Get, _repoApi), null, ct,
+                    authenticateOnNotFound: true).ConfigureAwait(false);
+                await EnsureSuccessAsync(repo, "Reading the update repository", ct).ConfigureAwait(false);
+                if (wasAnonymous && _gitToken is not null)
+                {
+                    using var retry = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Get, url), openBrowser, ct).ConfigureAwait(false);
+                    return retry.StatusCode == HttpStatusCode.NotFound ? null : await ReadLatestAsync(retry, ct).ConfigureAwait(false);
+                }
+            }
             // リリースが無いのか、非公開でリポジトリが見えないのか（Forgejo と GitLab は見えないリポジトリにも 404 を返す）
             if (_anonymousForgejo)
             {
@@ -153,6 +174,11 @@ public sealed class UpdateClient : IDisposable
             }
             return null;
         }
+        return await ReadLatestAsync(r, ct).ConfigureAwait(false);
+    }
+
+    private async Task<ReleaseInfo?> ReadLatestAsync(HttpResponseMessage r, CancellationToken ct)
+    {
         await EnsureSuccessAsync(r, "Reading the latest release", ct).ConfigureAwait(false);
         if (_gitLab) return (await ReadPageAsync(r, ct).ConfigureAwait(false)).Releases.FirstOrDefault();
         var dto = await r.Content.ReadFromJsonAsync<ReleaseDto>(ct).ConfigureAwait(false) ?? throw new InvalidOperationException("Empty response");
@@ -243,8 +269,11 @@ public sealed class UpdateClient : IDisposable
     }
 
     /// <summary>トークンを付けて送る。401 なら取り直して 1 回だけ送り直す。サインインしないサーバーならそのまま送る。</summary>
-    private async Task<HttpResponseMessage> SendAuthorizedAsync(Func<HttpRequestMessage> make, Action<string>? openBrowser, CancellationToken ct, HttpCompletionOption option = HttpCompletionOption.ResponseContentRead)
+    private async Task<HttpResponseMessage> SendAuthorizedAsync(Func<HttpRequestMessage> make, Action<string>? openBrowser, CancellationToken ct,
+        HttpCompletionOption option = HttpCompletionOption.ResponseContentRead, bool authenticateOnNotFound = false)
     {
+        if (_gitCredentials is not null)
+            return await SendWithGitCredentialsAsync(make, _gitCredentials, ct, option, authenticateOnNotFound).ConfigureAwait(false);
         if (_oauth is null)
         {
             using var request = make();
@@ -257,18 +286,65 @@ public sealed class UpdateClient : IDisposable
             return anonymous;
         }
         var tokens = await GetTokensAsync(openBrowser, forceRenew: false, ct).ConfigureAwait(false);
-        var r = await SendAsync(make, tokens, option, ct).ConfigureAwait(false);
+        var r = await SendAsync(make, tokens.AccessToken, option, ct).ConfigureAwait(false);
         if (r.StatusCode != HttpStatusCode.Unauthorized) return r;
         r.Dispose();
         Log.Info("Update server returned 401; renewing the token");
         tokens = await GetTokensAsync(openBrowser, forceRenew: true, ct).ConfigureAwait(false);
-        return await SendAsync(make, tokens, option, ct).ConfigureAwait(false);
+        return await SendAsync(make, tokens.AccessToken, option, ct).ConfigureAwait(false);
     }
 
-    private async Task<HttpResponseMessage> SendAsync(Func<HttpRequestMessage> make, OAuthTokens tokens, HttpCompletionOption option, CancellationToken ct)
+    private async Task<HttpResponseMessage> SendWithGitCredentialsAsync(Func<HttpRequestMessage> make, IUpdateGitCredentials credentials,
+        CancellationToken ct, HttpCompletionOption option, bool authenticateOnNotFound)
     {
         using var request = make();
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+        var origin = new Uri(_repoApi);
+        if (request.RequestUri is not { IsAbsoluteUri: true } target || target.UserInfo.Length != 0 ||
+            Uri.Compare(origin, target, UriComponents.SchemeAndServer, UriFormat.SafeUnescaped, StringComparison.OrdinalIgnoreCase) != 0)
+            return await _http.SendAsync(request, option, ct).ConfigureAwait(false);
+
+        if (_gitToken is null)
+        {
+            var anonymous = await _http.SendAsync(request, option, ct).ConfigureAwait(false);
+            var redirectedToLogin = anonymous.RequestMessage?.RequestUri is { } redirected &&
+                Uri.Compare(origin, redirected, UriComponents.SchemeAndServer, UriFormat.SafeUnescaped, StringComparison.OrdinalIgnoreCase) == 0 &&
+                redirected.AbsolutePath.EndsWith("/user/login", StringComparison.Ordinal);
+            if (anonymous.StatusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) &&
+                !redirectedToLogin && !(authenticateOnNotFound && anonymous.StatusCode == HttpStatusCode.NotFound)) return anonymous;
+            anonymous.Dispose();
+        }
+
+        var needsApproval = _gitToken is null;
+        var token = _gitToken ?? await GetGitTokenAsync(credentials, ct).ConfigureAwait(false);
+        var response = await SendAsync(make, token, option, ct).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            response.Dispose();
+            _gitToken = null;
+            Log.Info("Update server rejected the Git credential; renewing it once");
+            await credentials.RejectAsync(ct).ConfigureAwait(false);
+            token = await GetGitTokenAsync(credentials, ct).ConfigureAwait(false);
+            response = await SendAsync(make, token, option, ct).ConfigureAwait(false);
+            needsApproval = true;
+        }
+
+        if (needsApproval && response.IsSuccessStatusCode)
+        {
+            try { await credentials.ApproveAsync(ct).ConfigureAwait(false); }
+            catch { response.Dispose(); throw; }
+            _gitToken = token;
+            Log.Info("Update server accepted the Git credential");
+        }
+        return response;
+    }
+
+    private async Task<string> GetGitTokenAsync(IUpdateGitCredentials credentials, CancellationToken ct) =>
+        await credentials.GetTokenAsync(_interactiveGitCredentials, ct).ConfigureAwait(false) ?? throw new SignInRequiredException();
+
+    private async Task<HttpResponseMessage> SendAsync(Func<HttpRequestMessage> make, string token, HttpCompletionOption option, CancellationToken ct)
+    {
+        using var request = make();
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return await _http.SendAsync(request, option, ct).ConfigureAwait(false);
     }
 

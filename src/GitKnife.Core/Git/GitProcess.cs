@@ -112,15 +112,22 @@ public sealed class GitProcess(GitExecutable git, GitHost? host = null)
         env["GIT_CONFIG_COUNT"] = (n + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    public async Task<GitResult> RunAsync(GitRequest request, CancellationToken ct = default)
+    public Task<GitResult> RunAsync(GitRequest request, CancellationToken ct = default) =>
+        RunAsync(request, sensitive: false, ct);
+
+    internal Task<GitResult> RunCredentialAsync(GitRequest request, CancellationToken ct) =>
+        RunAsync(request, sensitive: true, ct);
+
+    private async Task<GitResult> RunAsync(GitRequest request, bool sensitive, CancellationToken ct)
     {
-        var result = await RunOnceAsync(request, ct).ConfigureAwait(false);
+        var result = await RunOnceAsync(request, sensitive, ct).ConfigureAwait(false);
         // GCM の OAuth で期限の切れたアクセストークンを使って失敗したときは、1 回だけやり直す（2 回目は refresh_token から取り直したトークンで通る）
         if (!result.Succeeded && Host is LocalGitHost && OAuthRefreshRetry.ShouldRetry(result.StandardError, out var origin))
         {
             Log.Info($"Authentication failed for {origin} with a stored OAuth refresh token; retrying once");
-            result = await RunOnceAsync(request, ct).ConfigureAwait(false);
+            result = await RunOnceAsync(request, sensitive, ct).ConfigureAwait(false);
         }
+        if (sensitive) return result;
         if (!result.Succeeded && CredentialDiagnostics.LooksLikeAuthFailure(result.StandardError))
         {
             try { await CredentialDiagnostics.LogAsync(this, request, result).ConfigureAwait(false); }
@@ -130,7 +137,7 @@ public sealed class GitProcess(GitExecutable git, GitHost? host = null)
         return result;
     }
 
-    private async Task<GitResult> RunOnceAsync(GitRequest request, CancellationToken ct)
+    private async Task<GitResult> RunOnceAsync(GitRequest request, bool sensitive, CancellationToken ct)
     {
         // 対話を禁止し、出力を機械的に読める形に固定する
         var env = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
@@ -181,6 +188,14 @@ public sealed class GitProcess(GitExecutable git, GitHost? host = null)
 
         // 起動の仕方は接続先が決める（Local：git.exe、WSL：wsl.exe、SSH：ssh.exe）
         var psi = Host.CreateStartInfo(Git, request, env);
+        if (sensitive)
+        {
+            foreach (var key in psi.Environment.Keys.Where(k =>
+                k.StartsWith("GIT_TRACE", StringComparison.OrdinalIgnoreCase) ||
+                k.StartsWith("GCM_TRACE", StringComparison.OrdinalIgnoreCase) ||
+                k.Equals("GIT_CURL_VERBOSE", StringComparison.OrdinalIgnoreCase)).ToArray())
+                psi.Environment.Remove(key);
+        }
         psi.UseShellExecute = false;
         psi.CreateNoWindow = true;
         psi.RedirectStandardInput = true;
@@ -262,7 +277,7 @@ public sealed class GitProcess(GitExecutable git, GitHost? host = null)
             Elapsed = sw.Elapsed,
             CommandLine = request.CommandLine,
         };
-        if (!result.Succeeded) Log.Debug($"git exited {result.ExitCode}: {stderr.Trim()}");
+        if (!result.Succeeded && !sensitive) Log.Debug($"git exited {result.ExitCode}: {stderr.Trim()}");
         return result;
     }
 }

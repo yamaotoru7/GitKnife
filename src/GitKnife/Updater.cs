@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
 using GitKnife.Core;
+using GitKnife.Core.Git;
 using GitKnife.Core.Logging;
 using GitKnife.Core.Settings;
 using GitKnife.Core.Update;
@@ -17,6 +18,7 @@ namespace GitKnife;
 /// - File > Check for Updates...：必要ならブラウザでサインインしてもらい、新しい版があれば "Update Available" を出す。
 ///   サーバーがサインインを求めているのに OAuth2 の Client ID が無ければ（インストーラに組み込まないので最初の 1 回）入れてもらう。
 ///   入れた ID はサインインできてから保存し、サインインできなかった ID（保存したものも）は捨てて次の確認で入れ直してもらう。
+///   Forgejo の HTTPS では、サインインが必要なら Git の資格情報を使う。
 /// - 起動時：インストールした GitKnife で、前の確認から 1 日たっていれば、ブラウザを開かずに確かめる（トークンが無ければログに書いて何もしない）。
 /// - "Update and Restart"：インストーラを落として照合し、黙って入れる引数で起動して GitKnife を閉じる。インストーラが終わったら起動し直す（GitKnife.iss の /RELAUNCH=1）。
 /// </summary>
@@ -108,7 +110,16 @@ internal static class Updater
         {
             Log.Info($"Checking for updates ({s.ServerUrl.Trim().TrimEnd('/')}/{s.Repository}, current {ProductInfo.Version}{(interactive ? "" : ", automatic")})");
             var kind = await ServerKinds.ResolveAsync(s.ServerUrl, cts.Token);
-            using var client = new UpdateClient(s.ServerUrl, s.Repository, clientId, s.OAuthScope, new TokenStore(s), kind: kind);
+            GitUpdateCredentials? gitCredentials = null;
+            if (kind.OrGuess(s.ServerUrl) == ServerKind.Forgejo &&
+                Uri.TryCreate(s.ServerUrl.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var server) &&
+                server.Scheme == Uri.UriSchemeHttps && server.UserInfo.Length == 0)
+            {
+                var repoPath = string.Join('/', s.Repository.Trim().Trim('/').Split('/').Select(Uri.EscapeDataString));
+                gitCredentials = new GitUpdateCredentials(GitExecutable.Resolve(App.Settings.GitInstancePath), new Uri(server, repoPath + ".git"));
+            }
+            using var client = new UpdateClient(s.ServerUrl, s.Repository, clientId, s.OAuthScope, new TokenStore(s), kind: kind,
+                gitCredentials: gitCredentials, interactiveGitCredentials: interactive);
             Action<string>? openBrowser = interactive ? url =>
             {
                 browserOpened = true;
@@ -119,6 +130,12 @@ internal static class Updater
             try { latest = await client.GetLatestReleaseAsync(openBrowser, cts.Token); }
             catch (SignInRequiredException ex)
             {
+                if (interactive && gitCredentials is not null)
+                {
+                    Log.Warning("Update check could not sign in using Git credentials");
+                    Alerts.ShowError("Check for Updates", "Git could not sign in to the update server. Check your Git HTTPS credentials for this repository.");
+                    return null;
+                }
                 if (interactive && ex.NeedsClientId)
                 {
                     Log.Info("Update server requires sign-in, but no OAuth2 Client ID is set: asking for it");
@@ -184,7 +201,7 @@ internal static class Updater
     private static async Task<string> NotesSinceCurrentAsync(UpdateClient client, ReleaseInfo latest, CancellationToken ct)
     {
         try { return UpdateVersion.CombineNotes(await client.GetReleasesSinceAsync(ProductInfo.Version, ct), latest, ProductInfo.Version); }
-        catch (Exception ex) when (ex is HttpRequestException or OAuthException or SignInRequiredException or JsonException or InvalidOperationException)
+        catch (Exception ex) when (ex is HttpRequestException or OAuthException or SignInRequiredException or JsonException or InvalidOperationException or IOException)
         {
             Log.Warning($"Reading the skipped releases failed: {ex.Message}");
             return latest.Body;
