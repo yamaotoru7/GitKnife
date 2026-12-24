@@ -201,10 +201,7 @@ public sealed partial class CreateTagDialogViewModel : DialogViewModel
     public override async Task SubmitAsync(CancellationToken ct)
     {
         _repo.Settings.CreateTag_Push = Push;
-        var dir = Path.Combine(Path.GetTempPath(), "GitKnife");
-        Core.Git.HostDirectory.CreateDirectory(dir);
-        var file = Path.Combine(dir, "gitknife-tagMessage.txt");
-        await Core.Git.HostFile.WriteAllTextAsync(file, Message, new UTF8Encoding(false), ct);
+        var file = await Core.Git.TagMessageFile.WriteAsync(_repo.Git.Host, _repo.GitDirectory, Message, ct);
         await _repo.RunGitAsync(GitArgs.CreateTagAt(TagName.Trim(), Target.Ref, file), ct: ct);
         if (!Push) return;
         var remotes = _repo.References?.Remotes ?? [];

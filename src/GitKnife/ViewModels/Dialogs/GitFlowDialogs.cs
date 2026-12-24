@@ -207,12 +207,5 @@ public sealed partial class GitFlowFinishDialogViewModel : DialogViewModel
     }
 
     /// <summary>タグのメッセージの一時ファイル（UTF-8、BOM なし）。空でも作り、空のまま -f を付ける。</summary>
-    private string WriteTagMessage()
-    {
-        var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "GitKnife");
-        Core.Git.HostDirectory.CreateDirectory(dir);
-        var path = System.IO.Path.Combine(dir, "gitknife-tagMessage.txt");
-        Core.Git.HostFile.WriteAllText(path, Message, new System.Text.UTF8Encoding(false));
-        return path;
-    }
+    private string WriteTagMessage() => Core.Git.TagMessageFile.Write(_repo.Git.Host, _repo.GitDirectory, Message);
 }

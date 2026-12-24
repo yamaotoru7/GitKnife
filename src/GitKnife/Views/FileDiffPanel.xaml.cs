@@ -81,6 +81,11 @@ public partial class FileDiffPanel : UserControl
     public FileDiffPanel()
     {
         InitializeComponent();
+        DiffView.DifftasticRequested += (_, _) =>
+        {
+            var repo = Repository ?? (DataContext as LocalChangesViewModel)?.Repository ?? (DataContext as RevisionDetailsViewModel)?.Repository;
+            if (repo is not null && Diff is { } d) DifftasticWindow.Open(Window.GetWindow(this), repo, d);
+        };
         InputBindings.Add(new KeyBinding(new RelayAction(() => DiffView.GoToChange(-1)), Key.Up, ModifierKeys.Control));
         InputBindings.Add(new KeyBinding(new RelayAction(() => DiffView.GoToChange(1)), Key.Down, ModifierKeys.Control));
         Loaded += (_, _) => ApplySettings();

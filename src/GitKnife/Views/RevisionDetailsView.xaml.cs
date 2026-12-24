@@ -100,8 +100,11 @@ public partial class RevisionDetailsView : UserControl
     {
         if (e.PropertyName == nameof(RevisionDetailsViewModel.PreviewText))
         {
-            Preview.Text = _details?.PreviewText ?? "";
-            Preview.SyntaxHighlighting = GitKnife.Controls.SyntaxColors.For(_details?.SelectedTreeFile?.Path);
+            // 極端に長い行は表示だけ切り詰め、色分けしない
+            var text = _details?.PreviewText ?? "";
+            var hasLongLines = GitKnife.Core.Diff.LongLines.AnyTooLong(text);
+            Preview.Text = hasLongLines ? GitKnife.Core.Diff.LongLines.ShortenText(text) : text;
+            Preview.SyntaxHighlighting = GitKnife.Controls.SyntaxColors.For(_details?.SelectedTreeFile?.Path, hasLongLines);
             Preview.ScrollToHome();
         }
     }

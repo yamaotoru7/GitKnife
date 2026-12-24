@@ -1,5 +1,6 @@
 using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
+using GitKnife.Core;
 using GitKnife.Core.Logging;
 using GitKnife.Core.Reporting;
 
@@ -17,6 +18,7 @@ public sealed partial class BugReportImageChoice(BugReportImage image, BitmapSou
 /// "Report a Bug"（Ctrl+Shift+F12）。撮った画面の縮小、題名、説明、ログと環境を付けるか、送り先（GitHub か Forgejo の URL とリポジトリ）。
 /// Open in Browser で %LocalAppData%\GitKnife\bug-reports\ に保存してから、題名と本文を入れた New issue の画面と、画像を保存したフォルダを開く。
 /// Issue は報告する人が自分のアカウントで作る（画像と log.txt はドラッグして貼る。担当も画面で選ぶ）。送り先の URL が空なら保存だけしてフォルダを開く。
+/// Forgejo（HTTPS）は、Git の資格情報でサインインを確かめてから API で作り（画像と log.txt も添付）、できた Issue を開く（#26）。
 /// </summary>
 public sealed partial class BugReportDialogViewModel : DialogViewModel
 {
@@ -162,12 +164,48 @@ public sealed partial class BugReportDialogViewModel : DialogViewModel
             Open(_savedDirectory);
             return;
         }
+        var kind = (await ServerKinds.ResolveAsync(s.ServerUrl, ct)).OrGuess(s.ServerUrl);
+        // Forgejo は先にサインインを確かめて API で作り、できた Issue を開く（#26）。サインインできなければブラウザの方式に戻す
+        if (kind == ServerKind.Forgejo && await CreateWithApiAsync(report, s.ServerUrl, s.Repository, ct) is { } created)
+        {
+            Log.Info($"Bug report: created issue #{created.Number}");
+            Open(created.HtmlUrl);
+            return;
+        }
         // 題名と本文を入れた New issue をブラウザで開く。画像と log.txt は保存したフォルダから貼ってもらう
         Log.Info($"Bug report: opening a new issue for {s.Repository} on {s.ServerUrl}");
-        var url = report.NewIssueUrl(s.ServerUrl, s.Repository, await ServerKinds.ResolveAsync(s.ServerUrl, ct));
+        var url = report.NewIssueUrl(s.ServerUrl, s.Repository, kind, kind == ServerKind.Forgejo ? BugReport.MaxForgejoUrlLength : BugReport.MaxGitHubUrlLength);
         // 貼るものがあるときだけフォルダを開く（画像か、本文に入りきらなかったログ。そのときは本文が log.txt を案内する）
         if (report.Images.Count > 0 || url.Contains(BugReport.LogFileName, StringComparison.Ordinal)) Open(_savedDirectory);
         Open(url);
+    }
+
+    /// <summary>
+    /// Forgejo の HTTPS で、Git の資格情報でサインインしてから API で Issue を作る（必要なら資格情報の画面を出す）。
+    /// 資格情報が無い・通らない・作れないときは null（ブラウザの方式に戻す）。
+    /// </summary>
+    private async Task<CreatedIssue?> CreateWithApiAsync(BugReport report, string serverUrl, string repository, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(serverUrl.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var server) || server.Scheme != Uri.UriSchemeHttps || server.UserInfo.Length != 0)
+            return null;
+        var repoPath = string.Join('/', repository.Trim().Trim('/').Split('/').Select(Uri.EscapeDataString));
+        var credentials = new Core.Update.GitUpdateCredentials(Core.Git.GitExecutable.Resolve(App.Settings.GitInstancePath), new Uri(server, repoPath + ".git"), "bug reports");
+        try
+        {
+            StatusIsWarning = false;
+            StatusMessage = $"Signing in to {server.Host}...";
+            using var client = new ForgejoIssueClient(serverUrl, repository, credentials);
+            var issue = await client.SubmitAsync(report, interactive: true, ct);
+            if (issue is null) Log.Info("Bug report: could not sign in; opening the new issue page in the browser instead");
+            return issue;
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or System.IO.IOException or InvalidOperationException or System.Text.Json.JsonException
+                                   || ex is TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            Log.Warning($"Bug report: creating the issue failed ({ex.Message}); opening the new issue page in the browser instead");
+            return null;
+        }
+        finally { StatusMessage = null; }
     }
 
     /// <summary>フッターに理由を出し、ダイアログは開いたままにする（DialogWindow は OperationCanceledException では閉じない）。</summary>

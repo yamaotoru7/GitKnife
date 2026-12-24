@@ -30,7 +30,8 @@
                         <Path.RenderTransform><ScaleTransform ScaleX="0.75" ScaleY="0.75"/></Path.RenderTransform>
                     </Path>
                 </Border>
-                <Border x:Name="LabelBorder" CornerRadius="3" BorderThickness="1" Height="17">
+                <Border x:Name="LabelBorder" CornerRadius="3" BorderThickness="1" Height="17"
+                        PreviewMouseLeftButtonDown="RefLabel_PreviewMouseLeftButtonDown">
                     <Border.Background>
                         <MultiBinding Converter="{StaticResource Gk.RefLabelBrush}" ConverterParameter="background">
                             <Binding/>

@@ -40,6 +40,10 @@ public sealed class DiffViewer : Grid
     public event EventHandler<DiffLinesEventArgs>? UnstageRequested;
     public event EventHandler<DiffLinesEventArgs>? DiscardRequested;
 
+    /// <summary>右クリックの "Difftastic Diff..."（構文木で比べた diff を別の窓で見る。実験中）。</summary>
+    public event EventHandler? DifftasticRequested;
+    internal void RaiseDifftasticRequested() => DifftasticRequested?.Invoke(this, EventArgs.Empty);
+
     private readonly DiffPane _left;
     private readonly DiffPane _right;
     private readonly DiffPane _inline;
@@ -319,9 +323,11 @@ internal sealed class DiffPane
             DiffSide.Left => r.Left?.Text ?? "",
             DiffSide.Right => r.Right?.Text ?? "",
             _ => (r.Left ?? r.Right)?.Text ?? "",
-        });
-        Editor.Document = new TextDocument(string.Join("\n", lines));
-        Editor.SyntaxHighlighting = SyntaxColors.For(_owner.Diff?.NewPath ?? _owner.Diff?.OldPath);
+        }).ToList();
+        // 極端に長い行は表示だけ切り詰める（Stage などは _rows の元の行を使う）
+        var hasLongLines = LongLines.AnyTooLong(lines);
+        Editor.Document = new TextDocument(string.Join("\n", hasLongLines ? lines.Select(LongLines.Shorten) : lines));
+        Editor.SyntaxHighlighting = SyntaxColors.For(_owner.Diff?.NewPath ?? _owner.Diff?.OldPath, hasLongLines);
         Editor.ScrollToHome();
     }
 
@@ -341,6 +347,9 @@ internal sealed class DiffPane
         var patch = new MenuItem { Header = "Copy as Patch" };
         patch.Click += (_, _) => { if (_owner.Diff is { } d && PatchBuilder.BuildAll(d) is { } p) System.Windows.Clipboard.SetText(p); };
         m.Items.Add(patch);
+        var difft = new MenuItem { Header = "Difftastic Diff..." };
+        difft.Click += (_, _) => _owner.RaiseDifftasticRequested();
+        m.Items.Add(difft);
         return m;
     }
 
@@ -443,6 +452,8 @@ internal sealed class DiffInlineColorizer(DiffPane pane) : DocumentColorizingTra
             (oldText, newText) = (l.Text, r.Text);
             removedSide = pane.Side == DiffSide.Left;
         }
+        // 切り詰めた行は位置が合わず、比較も重いので強調しない
+        if (LongLines.IsTooLong(oldText) || LongLines.IsTooLong(newText)) return;
         if (!_cache.TryGetValue(row, out var ranges))
         {
             if (_cache.Count > 2000) _cache.Clear();

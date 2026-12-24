@@ -21,6 +21,9 @@ internal static class SyntaxColors
     private static readonly Color Comment = Color.FromRgb(0x6A, 0x99, 0x55);
     private static readonly Color Number = Color.FromRgb(0xB5, 0xCE, 0xA8);
 
+    /// <summary>極端に長い行があるときは色分けしない（行を丸ごと色付けするので UI が止まる）。</summary>
+    public static IHighlightingDefinition? For(string? path, bool hasLongLines) => hasLongLines ? null : For(path);
+
     public static IHighlightingDefinition? For(string? path)
     {
         if (App.Settings.DisableSyntaxHighlighting || string.IsNullOrEmpty(path)) return null;

@@ -129,6 +129,8 @@ public sealed class AppSettings
     public WorkspacesSettings Workspaces { get; set; } = new();
 
     // --- GitKnife だけのキー ---
+    /// <summary>構文 diff（difft.exe）の場所。空なら %LocalAppData%\GitKnife\tools\ と PATH から探す。</summary>
+    public string? DifftasticPath { get; set; }
     /// <summary>バグレポート（Ctrl+Shift+F12）の送り先。トークンは settings.json に書かず、Windows の資格情報マネージャーに置く。</summary>
     public BugReportSettings BugReport { get; set; } = new();
     /// <summary>更新の確認（File > Check for Updates...、1 日 1 回）。最後に確かめた日時は LastUpdateCheck。トークンは資格情報マネージャー。</summary>

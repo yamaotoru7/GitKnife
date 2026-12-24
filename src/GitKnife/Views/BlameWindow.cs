@@ -145,8 +145,10 @@ internal sealed class BlameWindow : ToolWindow
             }
             if (_revisions.SelectedItem != item) return;
             _rows = BlameLayout.Build(diff, current, parent);
-            _editor.Text = string.Join("\n", _rows.Select(r => r.Text));
-            _editor.SyntaxHighlighting = GitKnife.Controls.SyntaxColors.For(_path);   // Blame も色分けする
+            // 極端に長い行は表示だけ切り詰め、色分けしない
+            var hasLongLines = LongLines.AnyTooLong(_rows.Select(r => r.Text));
+            _editor.Text = string.Join("\n", _rows.Select(r => hasLongLines ? LongLines.Shorten(r.Text) : r.Text));
+            _editor.SyntaxHighlighting = GitKnife.Controls.SyntaxColors.For(_path, hasLongLines);   // Blame も色分けする
             _editor.TextArea.TextView.Redraw();
         }
         catch (GitException ex) { Alerts.ShowGitError(ex.Result.CommandLine, ex.Result.StandardError); }

@@ -33,6 +33,9 @@ public sealed class BugReport
     /// </summary>
     public string ToMarkdown(IReadOnlyList<string>? imageUrls = null) => Body(imageUrls, LogTail, null);
 
+    /// <summary>API で作る Issue の本文（先頭に目印。ログは 200 行すべて載せる）。</summary>
+    public string IssueBody(IReadOnlyList<string> imageUrls) => IssueMarker + "\n\n" + ToMarkdown(imageUrls);
+
     /// <summary>本文。log はログのうち載せる部分、logSummary は折りたたみの見出し（null なら "Log (last N lines)"）。</summary>
     private string Body(IReadOnlyList<string>? imageUrls, string? log, string? logSummary)
     {
@@ -91,6 +94,12 @@ public sealed class BugReport
 
     /// <summary>GitHub の New issue の URL に載せる長さの上限（ブラウザとサーバーが受け付ける長さより短めに）。</summary>
     public const int MaxGitHubUrlLength = 7500;
+
+    /// <summary>
+    /// Forgejo の New issue の URL の上限。サインインしていないと Forgejo は URL をもう一度エスケープして Cookie（redirect_to）に入れ、
+    /// それが 4 KB ほどを超えると前段が 502 を返す（#26。英字だけの URL で 3500 文字は通り、4000 文字で 502）。% は Cookie で %25 になるので短めに。
+    /// </summary>
+    public const int MaxForgejoUrlLength = 2000;
 
     /// <summary>
     /// New issue の画面の URL（題名と本文を入れておく。GitHub と Forgejo は同じ形）。画像は保存したフォルダから貼ってもらう。

@@ -161,6 +161,18 @@ public partial class RevisionListView : UserControl
     private CommitRow? Selected => List.SelectedItem as CommitRow;
     private object? _pendingScroll;
 
+    /// <summary>コミット一覧のローカルブランチラベルをダブルクリックしたら、そのブランチをチェックアウトする。</summary>
+    private void RefLabel_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 2 ||
+            sender is not FrameworkElement { DataContext: RefLabel { Kind: RefLabelKind.LocalBranch or RefLabelKind.CurrentBranch } label } ||
+            Repo is not { } repo ||
+            repo.References?.LocalBranches.FirstOrDefault(b => b.ShortName == label.Text) is not { } branch) return;
+
+        e.Handled = true;
+        RepositoryActions.CheckoutDirect(repo, branch);
+    }
+
     // 選んだコミット（Show HEAD、PARENTS のリンクなど）を見える位置に
     private void List_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
